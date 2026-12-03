@@ -9,10 +9,11 @@ This document explains how Sid's Record Shelf is put together: where the data co
 | Framework | Next.js 16 (App Router, Turbopack) |
 | UI | React 19, Tailwind CSS v4, hand-written skeuomorphic CSS, shadcn/ui primitives |
 | Icons | lucide-react |
-| Data fetching | SWR on the client, Route Handlers on the server |
+| Hosting | Static export (`output: 'export'`) on GitHub Pages, deployed by GitHub Actions |
+| Data fetching | SWR on the client; build-time Route Handlers write static JSON |
 | Audio | A single native `<audio>` element |
 | Previews | Deezer public API (no key required) |
-| Analytics | `@vercel/analytics` |
+| Analytics | Google Tag Manager, Microsoft Clarity |
 
 ## Data model
 
@@ -25,20 +26,20 @@ The source of truth is two per-artist folder trees: `data/albums/Album Info/<Art
 - `data/library.json`, a manifest of every album with its info path and cover URL, and
 - `public/covers/<Artist>/<Title>.webp`, web-sized covers.
 
-It also strips Spotify IDs, URLs and tokens from the info files. At runtime `lib/albums.ts` reads the manifest and info files on the server. Albums without artwork get a generated palette.
+It also strips Spotify IDs, URLs and tokens from the info files. At build time `lib/albums.ts` reads the manifest. Albums without artwork get a generated palette.
 
 The collection is sorted with the `#` section (names that don't start with A–Z) first, then by artist and release date. `groupBySection` in `components/shelf/views.ts` turns the sorted list into contiguous sections.
 
 ### Summary vs. full album
 
 - **`AlbumSummary`** has just enough to draw a spine or cover: id, title, artist, palette, cover, section. The whole shelf uses summaries.
-- **`Album`** is the full record: description, genres, rating, links, and tracklist. The dialog loads it on demand from `/api/albums/[id]`.
+- **`Album`** is the full record: description, genres, rating, links, and tracklist. `next build` writes one static file per album, and the dialog loads it on demand from `/api/albums/<id>.json`.
 
 Keeping the shelf on summaries keeps the initial payload small even with nearly 2,000 items.
 
 ### Search
 
-`searchSongs(q)` in `lib/albums.ts` normalizes the query and scans every tracklist. `/api/search` returns `{ id, song }` matches. The header merges them with the client-side artist and album filter, so a song hit shows its album on the shelf.
+`next build` writes `/api/search-index.json`: every track title, grouped by album. The shelf fetches it the first time a search is two or more characters long, and `searchSongs(index, q)` in `lib/search.ts` scans it in the browser for `{ id, song }` matches. The header merges them with the artist and album filter, so a song hit shows its album on the shelf.
 
 ## Component map
 
@@ -61,15 +62,9 @@ All of these live in `components/shelf/`. `use-album-player.ts` holds the playba
 
 ### 1. Matching an album on Deezer
 
-When the dialog opens a real album, it requests:
+There's no server, so Deezer is called from the browser by `lib/deezer.ts`. Deezer's API sends no CORS headers, so the calls use JSONP. When the dialog opens a real album, it calls `fetchAlbumPreviews()`, which uses the album's Deezer id when the album file has one, or otherwise searches Deezer for `artist:"…" album:"…"`, scores the candidates (exact normalized title, then matching artist, then `record_type === 'album'`, then track count), and fetches the winner's tracklist.
 
-```text
-GET /api/deezer/album?artist=<artist>&title=<title>
-```
-
-The route searches Deezer for `artist:"…" album:"…"`, scores the candidates (exact normalized title, then matching artist, then `record_type === 'album'`, then track count), and fetches the winner's tracklist.
-
-- The **album search** is cached for a day, because Deezer album ids never change.
+- The **album match** is kept for the rest of the visit, because Deezer album ids never change.
 - The **tracklist** is always fetched fresh, because preview URLs are signed and expire.
 - Only `https://*.dzcdn.net` URLs are accepted as previews. Anything else becomes `null`.
 
@@ -89,13 +84,14 @@ stateDiagram-v2
   paused --> playing: play
   playing --> buffering: next / previous / ended
   buffering --> refreshing: audio error (URL expired?)
-  refreshing --> buffering: /api/preview returns a fresh URL
+  refreshing --> buffering: Deezer lookup returns a fresh URL
   refreshing --> unavailable: no preview found
   unavailable --> buffering: play skips to next available track
 ```
 
-- **Loading.** While `/api/deezer/album` is in flight, the status line reads "Finding 30-second previews on Deezer…", the play button shows a spinner, and the tracklist header shows a loading banner.
-- **Expired URLs.** If playback fails, the hook calls `/api/preview` once for that track. The route redirects (302) to a fresh CDN URL.
+- **Loading.** While the album lookup is in flight, the status line reads "Finding 30-second previews on Deezer…", the play button shows a spinner, and the tracklist header shows a loading banner.
+- **Unmatched tracks.** A track the album lookup didn't match is looked up on its own (`resolvePreview()`: by Deezer track id, then by search) when it's played. `play()` is called right away, before the URL arrives, so Safari still counts it as started by the click.
+- **Expired URLs.** If playback fails, the hook first re-runs the album lookup, then tries the per-track lookup, before marking the track unavailable. A lookup that resolves after the listener has moved on is dropped.
 - **Unavailable tracks.** A track with no preview is dimmed, tagged **No preview**, and the player shows a notice instead of playing. Pressing play or next skips to the next track that has a preview.
 
 ## Shelf hover mechanics
@@ -117,9 +113,7 @@ Every format uses the same idea: a thin spine sits on the shelf, and on hover a 
 
 | Resource | Where | Lifetime |
 | --- | --- | --- |
-| Deezer album search | Next.js data cache | 24 h |
-| Deezer tracklist | not cached | — |
-| `/api/preview` lookups | Next.js data cache | 30 min |
-| `/api/preview` redirect | browser (`private`) | 15 min |
-| `/api/search` responses | HTTP cache | 5 min, then stale-while-revalidate for 1 day |
-| Full album records | SWR (client) | session |
+| Static files (`index.html`, album JSON, search index, covers) | GitHub Pages CDN and browser | Pages defaults (about 10 min) |
+| Deezer album match | in memory | the visit |
+| Deezer tracklist and per-track lookups | not cached | — |
+| Full album records and search index | SWR (client) | session |

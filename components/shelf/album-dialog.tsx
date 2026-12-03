@@ -3,12 +3,16 @@
 import { createRef, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import useSWR from 'swr'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { fetchAlbumPreviews, type DeezerAlbumPreviews } from '@/lib/deezer'
 import type { Album, AlbumSummary } from '@/lib/types'
 import { AlbumDetails } from './album-details'
 import { PlayerControls } from './player-controls'
-import { buildPlayableTracks, useAlbumPlayer, type DeezerAlbumPreviews, type SharedAudio } from './use-album-player'
+import { buildPlayableTracks, useAlbumPlayer, type SharedAudio } from './use-album-player'
 import { FormatStage } from './format-stage'
 import type { ShelfView } from './views'
+
+/** Full album records are prerendered to one static JSON file per album at build time. */
+const albumUrl = (id: string) => `/api/albums/${id}.json`
 
 const fetcher = async (url: string): Promise<Album> => {
   const res = await fetch(url)
@@ -16,17 +20,14 @@ const fetcher = async (url: string): Promise<Album> => {
   return res.json()
 }
 
-const previewFetcher = async (url: string): Promise<DeezerAlbumPreviews> => {
-  const res = await fetch(url, { cache: 'no-store' })
-  if (!res.ok) return { albumId: null, tracks: [] }
-  return res.json()
-}
+type DeezerKey = readonly [tag: 'deezer-album', artist: string, title: string, id: string | null]
 
-function deezerLookupUrl(album: Album) {
-  const params = new URLSearchParams({ artist: album.artist, title: album.title })
-  const id = album.links.deezer?.match(/album\/(\d+)/)?.[1]
-  if (id) params.set('id', id)
-  return `/api/deezer/album?${params}`
+const previewFetcher = ([, artist, title, id]: DeezerKey): Promise<DeezerAlbumPreviews> =>
+  fetchAlbumPreviews({ artist, title, id })
+
+function deezerLookupKey(album: Album): DeezerKey {
+  const id = album.links.deezer?.match(/album\/(\d+)/)?.[1] ?? null
+  return ['deezer-album', album.artist, album.title, id]
 }
 
 type AutoplayProps = {
@@ -138,11 +139,11 @@ function AlbumDialogBody({
   audio: SharedAudio
   nav: NavProps
 }) {
-  const { data, error, isLoading } = useSWR<Album>(`/api/albums/${summary.id}`, fetcher, {
+  const { data, error, isLoading } = useSWR<Album>(albumUrl(summary.id), fetcher, {
     revalidateOnFocus: false,
   })
-  const deezerKey = data?.tracklist ? deezerLookupUrl(data) : null
-  const { data: previews, isLoading: previewsLoading, mutate: refreshPreviews } = useSWR<DeezerAlbumPreviews>(
+  const deezerKey = data?.tracklist ? deezerLookupKey(data) : null
+  const { data: previews, isLoading: previewsLoading, mutate: refreshPreviews } = useSWR<DeezerAlbumPreviews, unknown, DeezerKey | null>(
     deezerKey,
     previewFetcher,
     { revalidateOnFocus: false, revalidateIfStale: false, dedupingInterval: 5 * 60 * 1000 },

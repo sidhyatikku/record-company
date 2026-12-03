@@ -2,8 +2,8 @@
 
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import useSWR from 'swr'
-import type { SongMatch } from '@/lib/albums'
 import { track } from '@/lib/analytics'
+import { SEARCH_INDEX_URL, searchSongs, type SearchIndex } from '@/lib/search'
 import type { AlbumSummary } from '@/lib/types'
 import { AlbumDialog } from './album-dialog'
 import { Bookcase } from './bookcase'
@@ -30,20 +30,21 @@ export function ShelfApp({ albums }: { albums: AlbumSummary[] }) {
   const deferredQuery = useDeferredValue(query)
 
   const songQuery = deferredQuery.trim().toLowerCase()
-  const { data: songResults, isLoading: searchingSongs } = useSWR<{ matches: SongMatch[] }>(
-    songQuery.length >= 2 ? `/api/search?q=${encodeURIComponent(songQuery)}` : null,
+  // The song index is a static file, fetched once on the first song-length query and then searched locally.
+  const { data: searchIndex, isLoading: searchingSongs } = useSWR<SearchIndex>(
+    songQuery.length >= 2 ? SEARCH_INDEX_URL : null,
     fetcher,
-    { keepPreviousData: true, revalidateOnFocus: false },
+    { revalidateOnFocus: false, revalidateIfStale: false },
   )
 
   const filtered = useMemo(() => {
     const q = songQuery
     if (!q) return albums
-    const songIds = new Set(q.length >= 2 ? (songResults?.matches ?? []).map((m) => m.id) : [])
+    const songIds = new Set(searchIndex ? searchSongs(searchIndex, q).map((m) => m.id) : [])
     return albums.filter(
       (a) => a.artist.toLowerCase().includes(q) || a.title.toLowerCase().includes(q) || songIds.has(a.id),
     )
-  }, [albums, songQuery, songResults])
+  }, [albums, songQuery, searchIndex])
 
   const selected = useMemo(() => albums.find((a) => a.id === selectedId) ?? null, [albums, selectedId])
 

@@ -14,6 +14,10 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ### Changed
 
+- Hosting moved from Vercel to GitHub Pages. The site is now a static export, deployed by a GitHub Actions workflow on every push to `main`.
+- Album records and the song search index are prerendered to static JSON at build time, and song search runs in the browser.
+- Deezer previews are looked up from the browser over JSONP instead of through server routes. `/api/deezer/album`, `/api/preview` and `/api/search` are gone.
+- Vercel Analytics is removed. Google Tag Manager and Microsoft Clarity are unchanged.
 - The CD case and disc are centered in the detail stage.
 - Hovered items near a shelf edge stay inside the bookcase in every format.
 

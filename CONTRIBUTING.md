@@ -28,8 +28,8 @@ See the [README](README.md#quick-start) for prerequisites.
 - **TypeScript everywhere.** Run `npx tsc --noEmit` before pushing.
 - **Components** live in `components/shelf/`. Keep them small and single-purpose.
 - **Styles.** Shelf and format visuals belong in `app/shelf.css` and `app/formats.css`. Use Tailwind utilities for layout.
-- **Data fetching.** Use SWR on the client and Route Handlers on the server. Don't fetch inside `useEffect`.
-- **External input.** Validate and bound any query param before it reaches a third-party API (see [docs/API.md](docs/API.md#input-safety)).
+- **Data fetching.** The site is a static export with no server. Use SWR on the client. Route Handlers must be static (`export const dynamic = 'force-static'`) and run only at build time. Don't fetch inside `useEffect`.
+- **External input.** Validate and bound any value before it reaches a third-party API (see [docs/API.md](docs/API.md#input-safety)).
 - **Accessibility.** Interactive items must be keyboard-reachable and labelled. Respect `prefers-reduced-motion`.
 
 ## Pull request checklist
